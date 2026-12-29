@@ -7,9 +7,11 @@ Run from the project root with:
 import json
 import math
 import pathlib
+from collections.abc import Iterator
+from typing import Any
 
 import pandas as pd
-import pydeck as pdk
+import pydeck as pdk  # type: ignore
 import streamlit as st
 import us
 
@@ -59,7 +61,7 @@ def load_offers() -> pd.DataFrame:
 
 
 @st.cache_data
-def load_shapes() -> dict[str, dict]:
+def load_shapes() -> dict[str, dict[str, Any]]:
     collection = json.loads((DATA / "geo" / "counties.json").read_text())
     return {f["properties"]["geoid"]: f for f in collection["features"]}
 
@@ -81,7 +83,7 @@ def ramp() -> list[str]:
     return RAMP[::-1] if st.context.theme.type == "dark" else RAMP
 
 
-def flat_points(coordinates):
+def flat_points(coordinates: list[Any]) -> Iterator[list[float]]:
     if isinstance(coordinates[0], (int, float)):
         yield coordinates
     else:
@@ -89,7 +91,7 @@ def flat_points(coordinates):
             yield from flat_points(part)
 
 
-def view_for(state: str, features: list[dict]) -> pdk.ViewState:
+def view_for(state: str, features: list[dict[str, Any]]) -> pdk.ViewState:
     if state == ALL_STATES:
         return pdk.ViewState(latitude=38.5, longitude=-96, zoom=2.7)
     points = [p for f in features for p in flat_points(f["geometry"]["coordinates"])]
@@ -111,19 +113,21 @@ def view_for(state: str, features: list[dict]) -> pdk.ViewState:
 
 def county_map(counties: pd.DataFrame, state: str) -> str | None:
     """Draw the map and return the geoid of the clicked county, if any."""
-    colors, shapes, features = ramp(), load_shapes(), []
-    for row in counties.itertuples():
-        color = colors[round(row.share / 100 * (len(colors) - 1))]
+    colors, shapes = ramp(), load_shapes()
+    features: list[dict[str, Any]] = []
+    for row in counties.reset_index().to_dict("records"):
+        share: float = row["share"]
+        color = colors[round(share / 100 * (len(colors) - 1))]
         features.append(
             {
                 "type": "Feature",
-                "geometry": shapes[row.Index]["geometry"],
+                "geometry": shapes[row["geoid"]]["geometry"],
                 "properties": {
-                    "geoid": row.Index,
-                    "name": f"{row.county}, {row.state}",
-                    "share": f"{row.share:.1f}%",
-                    "matching": f"{row.matching:,}",
-                    "locations": f"{row.locations:,}",
+                    "geoid": row["geoid"],
+                    "name": f"{row['county']}, {row['state']}",
+                    "share": f"{share:.1f}%",
+                    "matching": f"{row['matching']:,}",
+                    "locations": f"{row['locations']:,}",
                     "fill": [int(color[i : i + 2], 16) for i in (1, 3, 5)] + [215],
                 },
             }
@@ -138,16 +142,21 @@ def county_map(counties: pd.DataFrame, state: str) -> str | None:
         pickable=True,
         auto_highlight=True,
     )
-    event = st.pydeck_chart(
+    key = f"map-{state}"  # a new state starts with nothing selected
+    st.pydeck_chart(
         pdk.Deck(
-            map_style=None,  # follow the Streamlit theme
+            # None follows the Streamlit theme. pydeck's type hints are wrong for this
+            # and for tooltip, which also takes a dict.
+            map_style=None,  # pyright: ignore[reportArgumentType]
             initial_view_state=view_for(state, features),
             layers=[layer],
-            tooltip={"html": "<b>{name}</b><br>{share} match<br>{matching} of {locations} locations"},
+            tooltip={  # pyright: ignore[reportArgumentType]
+                "html": "<b>{name}</b><br>{share} match<br>{matching} of {locations} locations"
+            },
         ),
         height=520,
         on_select="rerun",
-        key=f"map-{state}",  # a new state starts with nothing selected
+        key=key,
         alt=f"County map of {state}, shaded by the share of locations that match",
     )
     st.html(
@@ -157,8 +166,10 @@ def county_map(counties: pd.DataFrame, state: str) -> str | None:
         f'background:linear-gradient(to right,{",".join(colors)})"></div>'
         "<span>100% of locations match</span></div>"
     )
-    picked = event.selection.objects.get("counties", [])
-    return picked[0]["properties"]["geoid"] if picked else None
+    # Read the click from session state: Pylance can't type st.pydeck_chart's result.
+    event: Any = st.session_state[key]
+    picked = event.selection.objects.get("counties")
+    return str(picked[0]["properties"]["geoid"]) if picked else None
 
 
 @st.cache_data
@@ -228,9 +239,17 @@ def main() -> None:
 
     down, up, techs = controls()
     names = {s.abbr: s.name for s in us.STATES_AND_TERRITORIES}
-    states = sorted(offers.state.unique(), key=lambda s: names.get(s, s))
+
+    def state_name(abbr: str) -> str:
+        return names.get(abbr, abbr)
+
+    states = sorted(offers.state.unique(), key=state_name)
     state = st.selectbox(
-        "State", [ALL_STATES, *states], format_func=lambda s: names.get(s, s), key="state"
+        "State",
+        [ALL_STATES, *states],
+        format_func=state_name,
+        key="state",
+        bind="query-params",  # deep links, named after the key: ?state=...
     )
     if state != ALL_STATES:
         offers = offers[offers.state == state]
@@ -250,7 +269,7 @@ def main() -> None:
     with map_side:
         geoid = county_map(counties, state)
 
-    if geoid in counties.index:
+    if geoid is not None and geoid in counties.index:
         matching = matching[matching.geoid == geoid]
         total = counties.locations[geoid]
         place = f"{counties.county[geoid]}, {counties.state[geoid]}"
@@ -258,7 +277,7 @@ def main() -> None:
     else:
         geoid = None
         total = counties.locations.sum()
-        place = "United States" if state == ALL_STATES else names.get(state, state)
+        place = "United States" if state == ALL_STATES else state_name(state)
         hint = "Click a county on the map for its details."
 
     found = matching.locations.sum()
@@ -272,7 +291,8 @@ def main() -> None:
     count = st.column_config.NumberColumn
     if geoid is None:
         st.subheader("Counties")
-        st.dataframe(
+        # Streamlit's signature mentions pyarrow, which has no type hints.
+        st.dataframe(  # pyright: ignore[reportUnknownMemberType]
             counties.sort_values("share", ascending=False),
             hide_index=True,
             column_order=["county", "state", "share", "matching", "locations"],
@@ -287,7 +307,8 @@ def main() -> None:
 
     st.subheader("Providers of the matching offers")
     providers = matching.groupby("brand_name").locations.sum().sort_values(ascending=False)
-    st.dataframe(
+    # Streamlit's signature mentions pyarrow, which has no type hints.
+    st.dataframe(  # pyright: ignore[reportUnknownMemberType]
         providers.reset_index(),
         hide_index=True,
         column_config={
