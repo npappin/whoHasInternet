@@ -35,7 +35,7 @@ MIN_STOP_SHARE = 0.001
 
 # Goals as (download, upload) in Mbps. Each gets a button that sets both sliders,
 # and its speeds are always slider stops, however common they are.
-GOALS = [(100, 20), (150, 150)]
+GOALS = [(100, 20), (150, 150), (250, 50), (500, 500)]
 
 # One-hue ramp, light to dark. Reversed on dark backgrounds so that low values
 # recede into the page in both themes.
