@@ -91,16 +91,21 @@ def flat_points(coordinates):
 
 def view_for(state: str, features: list[dict]) -> pdk.ViewState:
     if state == ALL_STATES:
-        return pdk.ViewState(latitude=38.5, longitude=-96, zoom=3)
+        return pdk.ViewState(latitude=38.5, longitude=-96, zoom=2.7)
     points = [p for f in features for p in flat_points(f["geometry"]["coordinates"])]
     lons, lats = zip(*points)
     if max(lons) - min(lons) > 180:  # Alaska crosses the antimeridian
         lons = [lon - 360 if lon > 0 else lon for lon in lons]
-    span = max(max(lons) - min(lons), 1.6 * (max(lats) - min(lats)), 0.05)
+    # Fit the state's box, in Web Mercator degrees, into the map's usual pixel size.
+    top, bottom = (
+        math.degrees(math.asinh(math.tan(math.radians(lat)))) for lat in (max(lats), min(lats))
+    )
+    width, height = max(max(lons) - min(lons), 0.05), max(top - bottom, 0.05)
+    middle = math.radians((top + bottom) / 2)
     return pdk.ViewState(
-        latitude=(max(lats) + min(lats)) / 2,
+        latitude=math.degrees(math.atan(math.sinh(middle))),
         longitude=(max(lons) + min(lons)) / 2,
-        zoom=math.log2(360 / span) + 0.3,
+        zoom=math.log2(360 / 512 * min(540 / width, 470 / height)),
     )
 
 
@@ -207,6 +212,15 @@ def main() -> None:
     st.set_page_config(page_title="Who has internet?", page_icon="📡", layout="wide")
     st.title("Who has internet?")
 
+    st.markdown(
+        "Have you ever wondered what the broadband map would look like with different definitions of what is the internet?"
+    )
+    
+    st.markdown(
+        "This is a tool that allows you to define your own definitions and see how it changes the map. "
+        "Drag the sliders to the left and select your own definition of broadband and see how it changes the map. "
+    )
+    
     offers = load_offers()
     if offers.empty:
         st.error("No data found. Run `src/whohasinternet/builder.py` from the project root first.")
@@ -232,7 +246,9 @@ def main() -> None:
     )
     if not techs:
         st.warning("No technology is checked, so nothing matches.")
-    geoid = county_map(counties, state)
+    map_side, card_side = st.columns([2, 1], gap="medium")
+    with map_side:
+        geoid = county_map(counties, state)
 
     if geoid in counties.index:
         matching = matching[matching.geoid == geoid]
@@ -244,14 +260,14 @@ def main() -> None:
         total = counties.locations.sum()
         place = "United States" if state == ALL_STATES else names.get(state, state)
         hint = "Click a county on the map for its details."
-    st.header(place)
-    st.caption(hint)
 
     found = matching.locations.sum()
-    cards = st.columns(3)
-    cards[0].metric("Locations that match", f"{found / total:.1%}", border=True)
-    cards[1].metric("Matching locations", f"{found:,}", border=True)
-    cards[2].metric("All locations", f"{total:,}", border=True)
+    with card_side:
+        st.header(place)
+        st.caption(hint)
+        st.metric("Locations that match", f"{found / total:.1%}", border=True)
+        st.metric("Matching locations", f"{found:,}", border=True)
+        st.metric("All locations", f"{total:,}", border=True)
 
     count = st.column_config.NumberColumn
     if geoid is None:
