@@ -1,0 +1,23 @@
+[project]
+name = "whohasinternet"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "W. Nick Pappin", email = "npappin@gmail.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "bdcdata>=2.1.1",
+    "pydeck>=0.9.4",
+    "streamlit>=1.69.0",
+    "tqdm>=4.70.2",
+    "us>=4.0.0",
+]
+
+[project.scripts]
+whohasinternet = "whohasinternet:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
